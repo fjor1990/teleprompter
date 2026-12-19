@@ -44,11 +44,13 @@ h1{font-size:20px;margin:0 0 12px}
 #cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #cam.mirror{transform:scaleX(-1)}
 #shade{position:absolute;inset:0}
-#scroller{position:absolute;inset:0;overflow:hidden;-webkit-mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent)}
+#scroller{position:absolute;inset:0;overflow:hidden;-webkit-mask-image:linear-gradient(transparent,#000 5%,#000 88%,transparent);mask-image:linear-gradient(transparent,#000 5%,#000 88%,transparent)}
 #content{position:absolute;left:0;right:0;top:0;will-change:transform;font-weight:600;white-space:pre-wrap;word-wrap:break-word}
 #content.mir{transform-origin:center}
 .w.read{opacity:.45}
 .pz{display:block;text-align:center;font-size:.4em;color:#ffd24d;opacity:.9;margin:.4em 0}
+#lens{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:7;display:flex;flex-direction:column;align-items:center;pointer-events:none;color:#fff;font-size:12px;font-weight:700;text-shadow:0 0 4px #000}
+#lens i{width:26px;height:26px;border-radius:50%;border:3px solid #3ecf8e;background:#000a;box-shadow:0 0 12px #3ecf8e}
 #line{position:absolute;left:0;right:0;height:2px;background:var(--acc);opacity:.8;pointer-events:none}
 #line::before{content:"▶";position:absolute;left:4px;top:-11px;color:var(--acc);font-size:16px}
 #prog{position:absolute;top:0;left:0;height:4px;background:var(--acc);width:0;z-index:5}
@@ -108,6 +110,8 @@ h1{font-size:20px;margin:0 0 12px}
   <div class="f two"><label>Cor do texto</label><input type="color" id="s_color"></div>
   <div class="f two"><label>Cor do fundo</label><input type="color" id="s_bg"></div>
   <div class="f"><label>Câmera ao fundo</label><input type="range" id="s_cam" min="0" max="100"><span id="v_cam"></span></div>
+  <div class="f"><label>Altura da linha de leitura</label><input type="range" id="s_linepos" min="4" max="60"><span id="v_linepos"></span></div>
+  <div class="f two"><label>Marcador da câmera</label><input type="checkbox" id="s_lens"></div>
   <div class="f two"><label>Espelhar texto</label><input type="checkbox" id="s_mirror"></div>
   <div class="f two"><label>Formato do vídeo</label><select id="s_format"><option value="auto">Automático</option><option value="vertical">Vertical 9:16 (Reels/TikTok)</option><option value="horizontal">Horizontal 16:9</option></select></div>
   <div class="f two"><label>Contagem regressiva</label><select id="s_count"><option value="0">Nenhuma</option><option value="3">3 s</option><option value="5">5 s</option><option value="10">10 s</option></select></div>
@@ -121,6 +125,7 @@ h1{font-size:20px;margin:0 0 12px}
     <video id="cam" playsinline muted autoplay></video>
     <div id="shade"></div>
     <div id="scroller"><div id="content"></div></div>
+    <div id="lens"><i></i><span>👁 olhe aqui</span></div>
     <div id="line"></div>
     <div id="prog"></div>
     <div id="pauseTag" class="hidden"></div>
@@ -144,7 +149,7 @@ h1{font-size:20px;margin:0 0 12px}
 <script>
 const $ = id => document.getElementById(id);
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
-const DEF = {speed:60,size:56,family:'system-ui,sans-serif',weight:'600',align:'center',lh:1.5,margin:6,color:'#ffffff',bg:'#000000',cam:35,mirror:false,format:'auto',count:3,facing:'user',voice:false,lang:'pt-BR'};
+const DEF = {speed:60,size:56,family:'system-ui,sans-serif',weight:'600',align:'center',lh:1.5,margin:6,color:'#ffffff',bg:'#000000',cam:35,mirror:false,format:'auto',count:3,facing:'user',voice:false,lang:'pt-BR',linepos:14,lens:true};
 let S = Object.assign({}, DEF, JSON.parse(store.get('tp.settings')||'{}'));
 let scripts = JSON.parse(store.get('tp.scripts')||'null') || [{id:Date.now(),title:'Meu roteiro',text:''}];
 let curId = +store.get('tp.cur') || scripts[0].id;
@@ -230,10 +235,10 @@ $('text').addEventListener('drop',e=>{
 });
 
 /* ---------- settings panel ---------- */
-const fields={speed:'s_speed',size:'s_size',family:'s_family',weight:'s_weight',align:'s_align',lh:'s_lh',margin:'s_margin',color:'s_color',bg:'s_bg',cam:'s_cam',mirror:'s_mirror',format:'s_format',count:'s_count',facing:'s_facing',lang:'s_lang'};
+const fields={speed:'s_speed',size:'s_size',family:'s_family',weight:'s_weight',align:'s_align',lh:'s_lh',margin:'s_margin',color:'s_color',bg:'s_bg',cam:'s_cam',mirror:'s_mirror',format:'s_format',count:'s_count',facing:'s_facing',lang:'s_lang',linepos:'s_linepos',lens:'s_lens'};
 function syncPanel(){
   for(const k in fields){const el=$(fields[k]); if(el.type==='checkbox')el.checked=S[k]; else el.value=S[k];
-    const v=$('v_'+k); if(v)v.textContent=k==='cam'?S[k]+'%':k==='margin'?S[k]+'%':k==='speed'?S[k]+' px/s':k==='size'?S[k]+' px':S[k];}
+    const v=$('v_'+k); if(v)v.textContent=k==='cam'||k==='linepos'?S[k]+'%':k==='margin'?S[k]+'%':k==='speed'?S[k]+' px/s':k==='size'?S[k]+' px':S[k];}
   $('q_speed').value=S.speed;$('q_size').value=S.size;$('q_voice').checked=S.voice;
   const p=$('prev');p.style.background=S.bg;
   const t=$('prevTxt');t.style.cssText=`font-family:${S.family};font-weight:${S.weight};color:${S.color};text-align:${S.align};line-height:${S.lh};font-size:${Math.min(S.size,48)}px;${S.mirror?'transform:scaleX(-1)':''}`;
@@ -245,6 +250,7 @@ for(const k in fields){
     S[k]=el.type==='checkbox'?el.checked:(el.type==='range'||k==='count'?+el.value:el.value);
     saveS();syncPanel();
     if(k==='lang'&&S.voice)setVoice(true);
+    if(k==='linepos')relayout();
   });
 }
 $('q_speed').oninput=e=>{S.speed=+e.target.value;saveS();syncPanel();};
@@ -264,9 +270,10 @@ function applyStyle(){
   content.style.transform=`translateY(${-pos}px)`+(S.mirror?' scaleX(-1)':'');
   $('reader').style.background=S.bg;
   $('shade').style.background=S.bg;$('shade').style.opacity=1-S.cam/100;
+  $('line').style.top=lineY()+'px';$('lens').style.display=S.lens?'flex':'none';
   frame.className=S.format==='vertical'?'vertical':'';
 }
-function lineY(){return scroller.clientHeight*0.38;}
+function lineY(){return scroller.clientHeight*S.linepos/100;}
 function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
 function buildContent(){
   const txt=$('text').value;
