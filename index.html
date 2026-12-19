@@ -224,17 +224,67 @@ async function ocrFiles(files){
       if(m.status)$('ocrstat').textContent='Lendo print: '+m.status+(m.progress?` ${Math.round(m.progress*100)}%`:'');
     }});
     for(const f of files){
-      const {data}=await worker.recognize(f);
-      insertAtCursor(cleanOcr(data.text)+'\n\n');
+      const img=await prepImage(f);
+      const {data}=await worker.recognize(img);
+      insertAtCursor(cleanOcr(data)+'\n\n');
     }
     await worker.terminate();
     $('ocrstat').textContent='✓ Texto adicionado. Revise e corrija se precisar.';
   }catch(e){$('ocrstat').textContent='Erro ao ler o print: '+e.message;}
   ocrBusy=false;
 }
-function cleanOcr(t){
-  return t.replace(/\r/g,'').replace(/(\w)-\n(\w)/g,'$1$2')
-    .split(/\n\s*\n/).map(p=>p.replace(/\s*\n\s*/g,' ').trim()).filter(Boolean).join('\n\n');
+// amplia e aumenta o contraste do print: ajuda a ler vírgulas, pontos e acentos
+async function prepImage(file){
+  try{
+    const bmp=await createImageBitmap(file);
+    const sc=bmp.width<2000?Math.min(3,2000/bmp.width):1;
+    const c=document.createElement('canvas');c.width=Math.round(bmp.width*sc);c.height=Math.round(bmp.height*sc);
+    const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(bmp,0,0,c.width,c.height);
+    const im=g.getImageData(0,0,c.width,c.height),d=im.data;let lo=255,hi=0;
+    for(let i=0;i<d.length;i+=4){const y=.299*d[i]+.587*d[i+1]+.114*d[i+2];d[i]=d[i+1]=d[i+2]=y;if(y<lo)lo=y;if(y>hi)hi=y;}
+    const k=hi>lo?255/(hi-lo):1;
+    for(let i=0;i<d.length;i+=4){const v=Math.max(0,Math.min(255,(d[i]-lo)*k));d[i]=d[i+1]=d[i+2]=v;}
+    // texto claro em fundo escuro: inverte
+    let sum=0;for(let i=0;i<d.length;i+=40)sum+=d[i];
+    if(sum/(d.length/40)<110)for(let i=0;i<d.length;i+=4){d[i]=d[i+1]=d[i+2]=255-d[i];}
+    g.putImageData(im,0,0);return c;
+  }catch(e){return file;}
+}
+function fixPunct(s){
+  return s
+    .replace(/[ \t]+/g,' ')
+    .replace(/\s+([,.;:!?%)\]»”])/g,'$1')          // sem espaço antes da pontuação
+    .replace(/([(\[«“¿¡])\s+/g,'$1')                // sem espaço depois de abrir
+    .replace(/([,;:!?])(?=[A-Za-zÀ-ÿ¿¡])/g,'$1 ')   // espaço depois da pontuação
+    .replace(/([a-zà-ÿ])\.(?=[A-ZÀ-Ý])/g,'$1. ')    // ponto final colado na próxima frase
+    .replace(/\.{2,}|…/g,'…')                       // reticências
+    .replace(/[‘’´`]/g,"'").replace(/[“”„]/g,'"')
+    .replace(/\s+[-–—]\s+/g,' — ')                  // travessão
+    .trim();
+}
+function cleanOcr(data){
+  let paras=[];
+  let all=data.lines;
+  if(!all&&data.blocks)all=data.blocks.flatMap(b=>b.paragraphs||[]).flatMap(p=>p.lines||[]);
+  const lines=(all||[]).filter(l=>l.text&&l.text.trim());
+  if(lines.length){
+    // quebra de parágrafo quando o espaço entre linhas é maior que o normal
+    const hs=lines.map(l=>l.bbox.y1-l.bbox.y0).sort((a,b)=>a-b),med=hs[Math.floor(hs.length/2)]||20;
+    let cur='';
+    lines.forEach((l,i)=>{
+      let t=l.text.replace(/\s+/g,' ').trim();
+      if(i>0){
+        const gap=l.bbox.y0-lines[i-1].bbox.y1,prevEnds=/[.!?…:"”')]$/.test(cur.trim());
+        if(gap>med*0.9||(prevEnds&&gap>med*0.55)){paras.push(cur);cur='';}
+      }
+      if(cur&&/\w-$/.test(cur))cur=cur.slice(0,-1)+t;   // palavra cortada com hífen
+      else cur=cur?cur+' '+t:t;
+    });
+    if(cur)paras.push(cur);
+  }else{
+    paras=data.text.replace(/\r/g,'').replace(/(\w)-\n(\w)/g,'$1$2').split(/\n\s*\n/).map(p=>p.replace(/\s*\n\s*/g,' '));
+  }
+  return paras.map(fixPunct).filter(Boolean).join('\n\n');
 }
 $('ocrBtn').onclick=()=>$('ocrFile').click();
 $('ocrFile').onchange=e=>{ocrFiles(e.target.files);e.target.value='';};
