@@ -62,6 +62,8 @@ h1{font-size:20px;margin:0 0 12px}
 #bar.off{opacity:0;pointer-events:none}
 #bar label{display:flex;gap:6px;align-items:center;font-size:13px;color:#ddd}
 #bar input[type=range]{width:110px}
+#review{position:fixed;inset:0;z-index:60;background:#000e;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px}
+#review video{max-width:100%;max-height:78vh;background:#000;border-radius:8px}
 #dl{position:absolute;top:50px;left:50%;transform:translateX(-50%);z-index:30}
 </style>
 </head>
@@ -132,7 +134,11 @@ h1{font-size:20px;margin:0 0 12px}
     <div id="rec" class="hidden"><b>●</b> <span id="rt">00:00</span></div>
     <div id="count" class="hidden"></div>
   </div></div>
-  <div id="dl" class="hidden"><a id="dlLink"><button class="primary">⬇ Baixar gravação</button></a></div>
+  <div id="review" class="hidden">
+    <video id="rv" controls playsinline></video>
+    <div class="row"><a id="dlLink2"><button class="primary">⬇ Baixar</button></a><button id="rvAgain">🔁 Gravar de novo</button><button id="rvClose">Fechar</button></div>
+  </div>
+  <div id="dl" class="hidden"><button id="rvOpen" class="primary">▶ Ver gravação</button><a id="dlLink"><button>⬇ Baixar gravação</button></a></div>
   <div id="bar">
     <button id="rExit">✕ Sair</button>
     <button id="rPlay">▶ Iniciar</button>
@@ -349,6 +355,7 @@ async function openReader(withCam){
   syncPanel();buildContent();toTop();play(false);showBar();
 }
 function exitReader(){
+  $('review').classList.add('hidden');
   if(recorder&&recorder.state!=='inactive')stopRec();
   play(false);setVoice(false);
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
@@ -359,7 +366,7 @@ $('readBtn').onclick=()=>openReader(false);
 window.addEventListener('resize',relayout);
 
 /* ---------- recording ---------- */
-let recorder,chunks=[],canvasTimer,recTimer,recStart;
+let lastUrl=null,recorder,chunks=[],canvasTimer,recTimer,recStart;
 function pickMime(){
   return ['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
 }
@@ -395,6 +402,9 @@ async function startRec(){
     const blob=new Blob(chunks,{type});
     const ext=type.includes('mp4')?'mp4':'webm';
     const a=$('dlLink');a.href=URL.createObjectURL(blob);a.download=`teleprompter-${Date.now()}.${ext}`;
+    $('dlLink2').href=a.href;$('dlLink2').download=a.download;
+    if(lastUrl)URL.revokeObjectURL(lastUrl);lastUrl=a.href;
+    $('rv').src=a.href;$('review').classList.remove('hidden');
     $('dl').classList.remove('hidden');$('rec').classList.add('hidden');
     $('rRec').textContent='● Gravar';showBar();
   };
@@ -405,6 +415,9 @@ async function startRec(){
   toTop();play(true);
 }
 function stopRec(){ if(recorder&&recorder.state!=='inactive')recorder.stop(); play(false); }
+$('rvClose').onclick=()=>{$('rv').pause();$('review').classList.add('hidden');};
+$('rvOpen').onclick=()=>$('review').classList.remove('hidden');
+$('rvAgain').onclick=()=>{$('rv').pause();$('review').classList.add('hidden');$('dl').classList.add('hidden');toTop();startRec();};
 $('rRec').onclick=()=>{ if(recorder&&recorder.state==='recording')stopRec(); else startRec(); };
 
 /* ---------- follow voice ---------- */
