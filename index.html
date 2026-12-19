@@ -136,6 +136,15 @@ h1{font-size:20px;margin:0 0 12px}
   </div></div>
   <div id="review" class="hidden">
     <video id="rv" controls playsinline></video>
+    <div class="row" style="background:#1b1f27;border:1px solid #2c323d;border-radius:10px;padding:8px 12px">
+      <button id="mPick">🎵 Escolher música</button><input type="file" id="mFile" accept="audio/*" class="hidden">
+      <span id="mName" class="mut">nenhuma</span>
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mUse" disabled> Usar fundo musical</label>
+      <label style="display:flex;gap:6px;align-items:center">Volume <input type="range" id="mVol" min="0" max="100" value="25"></label>
+      <button id="mRender" class="hidden">💾 Gerar vídeo com música</button>
+    </div>
+    <div id="mStat" class="mut"></div>
+    <audio id="mAud" loop></audio>
     <div class="row"><a id="dlLink2"><button class="primary">⬇ Baixar</button></a><button id="rvAgain">🔁 Gravar de novo</button><button id="rvClose">Fechar</button></div>
   </div>
   <div id="dl" class="hidden"><button id="rvOpen" class="primary">▶ Ver gravação</button><a id="dlLink"><button>⬇ Baixar gravação</button></a></div>
@@ -402,9 +411,9 @@ async function startRec(){
     const blob=new Blob(chunks,{type});
     const ext=type.includes('mp4')?'mp4':'webm';
     const a=$('dlLink');a.href=URL.createObjectURL(blob);a.download=`teleprompter-${Date.now()}.${ext}`;
-    $('dlLink2').href=a.href;$('dlLink2').download=a.download;
+    origUrl=a.href;origName=a.download;mixUrl=null;
     if(lastUrl)URL.revokeObjectURL(lastUrl);lastUrl=a.href;
-    $('rv').src=a.href;$('review').classList.remove('hidden');
+    $('rv').src=origUrl;updateDl();$('review').classList.remove('hidden');
     $('dl').classList.remove('hidden');$('rec').classList.add('hidden');
     $('rRec').textContent='● Gravar';showBar();
   };
@@ -415,9 +424,70 @@ async function startRec(){
   toTop();play(true);
 }
 function stopRec(){ if(recorder&&recorder.state!=='inactive')recorder.stop(); play(false); }
-$('rvClose').onclick=()=>{$('rv').pause();$('review').classList.add('hidden');};
+/* ---- fundo musical ---- */
+let origUrl=null,origName='',mixUrl=null,mixName='',mGain=null,mCtx=null,mSrc=null,vSrc=null,mDest=null,mBusy=false;
+const rv=$('rv'),aud=$('mAud');
+function setMusicVol(){const v=$('mVol').value/100;if(mGain)mGain.gain.value=v;else aud.volume=v;}
+function syncMusic(){
+  if(!$('mUse').checked||!aud.src){aud.pause();return;}
+  if(!rv.paused){if(aud.paused)aud.play().catch(()=>{});}else aud.pause();
+}
+function updateDl(){
+  const useMix=$('mUse').checked&&mixUrl;
+  const a=$('dlLink2'),b=$('dlLink');
+  a.href=b.href=useMix?mixUrl:origUrl;a.download=b.download=useMix?mixName:origName;
+  $('mRender').classList.toggle('hidden',!($('mUse').checked&&aud.src));
+  $('mStat').textContent=$('mUse').checked?(mixUrl?'✓ Vídeo com música pronto: o botão Baixar salva ele.':'Ouça a prévia. Se gostar, clique em "Gerar vídeo com música"; sem isso, o Baixar salva só o original.'):'';
+}
+$('mPick').onclick=()=>$('mFile').click();
+$('mFile').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(aud.src)URL.revokeObjectURL(aud.src);
+  aud.src=URL.createObjectURL(f);$('mName').textContent=f.name;
+  $('mUse').disabled=false;$('mUse').checked=true;mixUrl=null;setMusicVol();syncMusic();updateDl();
+};
+$('mUse').onchange=()=>{syncMusic();updateDl();};
+$('mVol').oninput=()=>{setMusicVol();mixUrl=null;updateDl();};
+rv.addEventListener('play',syncMusic);rv.addEventListener('pause',syncMusic);
+rv.addEventListener('seeked',()=>{if(aud.src&&aud.duration)aud.currentTime=rv.currentTime%aud.duration;});
+$('mRender').onclick=async()=>{
+  if(mBusy)return;
+  const cap=rv.captureStream||rv.mozCaptureStream;
+  if(!cap||!(window.AudioContext||window.webkitAudioContext)){alert('Este navegador não consegue misturar a música. Use Chrome, Edge ou Firefox no computador.');return;}
+  mBusy=true;$('mRender').disabled=true;
+  try{
+    if(!mCtx){
+      mCtx=new (window.AudioContext||window.webkitAudioContext)();
+      vSrc=mCtx.createMediaElementSource(rv);mSrc=mCtx.createMediaElementSource(aud);
+      mGain=mCtx.createGain();mDest=mCtx.createMediaStreamDestination();
+      vSrc.connect(mDest);vSrc.connect(mCtx.destination);
+      mSrc.connect(mGain);mGain.connect(mDest);mGain.connect(mCtx.destination);
+      aud.volume=1;
+    }
+    await mCtx.resume();setMusicVol();
+    rv.pause();rv.currentTime=0;aud.currentTime=0;
+    const vs=cap.call(rv);
+    const out=new MediaStream([...vs.getVideoTracks(),...mDest.stream.getAudioTracks()]);
+    const mime=pickMime(),parts=[];
+    const mr=new MediaRecorder(out,mime?{mimeType:mime}:{});
+    mr.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};
+    const done=new Promise(r=>mr.onstop=r);
+    mr.start(1000);
+    const tmr=setInterval(()=>{$('mStat').textContent='Gerando com música… '+Math.round(rv.currentTime)+' s'+(isFinite(rv.duration)?' de '+Math.round(rv.duration)+' s':'');},300);
+    await rv.play();aud.play().catch(()=>{});
+    await new Promise(r=>rv.addEventListener('ended',r,{once:true}));
+    clearInterval(tmr);aud.pause();mr.stop();await done;
+    const type=mr.mimeType||mime||'video/webm';
+    if(mixUrl)URL.revokeObjectURL(mixUrl);
+    mixUrl=URL.createObjectURL(new Blob(parts,{type}));
+    mixName=`teleprompter-musica-${Date.now()}.${type.includes('mp4')?'mp4':'webm'}`;
+    rv.currentTime=0;
+  }catch(e){alert('Não consegui gerar o vídeo com música: '+e.message);}
+  mBusy=false;$('mRender').disabled=false;updateDl();
+};
+$('rvClose').onclick=()=>{aud.pause();$('rv').pause();$('review').classList.add('hidden');};
 $('rvOpen').onclick=()=>$('review').classList.remove('hidden');
-$('rvAgain').onclick=()=>{$('rv').pause();$('review').classList.add('hidden');$('dl').classList.add('hidden');toTop();startRec();};
+$('rvAgain').onclick=()=>{aud.pause();$('rv').pause();$('review').classList.add('hidden');$('dl').classList.add('hidden');toTop();startRec();};
 $('rRec').onclick=()=>{ if(recorder&&recorder.state==='recording')stopRec(); else startRec(); };
 
 /* ---------- follow voice ---------- */
